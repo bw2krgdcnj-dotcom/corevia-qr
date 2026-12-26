@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Corevia – dokumenty pracownika</title>
+<style>
+  :root { --tlo:#f6f4fb; --karta:#fff; --tekst:#2d2a3a; --szary:#8a869a; --linia:#e7e3f1;
+          --ok:#2f8f5b; --ok-tlo:#e3f5ea; --zle:#c0392b; --zle-tlo:#fde8e6; --brak-tlo:#efedf4; --akcent:#7b6cd9; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--tlo); color:var(--tekst); font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:520px; margin:0 auto; padding:20px 16px 40px; }
+  .firma { font-size:13px; letter-spacing:.06em; text-transform:uppercase; color:var(--szary); margin-bottom:14px; }
+  .karta { background:var(--karta); border:1px solid var(--linia); border-radius:16px; padding:18px; margin-bottom:14px; }
+  h1 { font-size:24px; margin:0 0 2px; } h2 { font-size:15px; margin:0 0 10px; color:var(--szary); font-weight:600; }
+  .nr { color:var(--szary); font-size:14px; }
+  .wiersz { display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-top:1px solid var(--linia); gap:10px; }
+  .wiersz:first-of-type { border-top:0; }
+  .stan-nazwa { font-weight:600; margin:10px 0 2px; } .stan-nazwa:first-child { margin-top:0; }
+  .znak { font-size:14px; font-weight:600; padding:4px 10px; border-radius:999px; white-space:nowrap; }
+  .ok { background:var(--ok-tlo); color:var(--ok); } .po-terminie { background:var(--zle-tlo); color:var(--zle); } .brak { background:var(--brak-tlo); color:var(--szary); }
+  button { font:inherit; border:0; border-radius:12px; padding:14px 16px; width:100%; cursor:pointer; }
+  .glowny { background:var(--akcent); color:#fff; font-weight:600; }
+  .dok { background:var(--brak-tlo); color:var(--tekst); text-align:left; margin-top:8px; display:flex; justify-content:space-between; }
+  .pin { font-size:32px; letter-spacing:.5em; text-align:center; width:100%; padding:12px; border:1px solid var(--linia); border-radius:12px; margin:12px 0; }
+  .komunikat { text-align:center; padding:30px 18px; } .komunikat b { display:block; font-size:20px; margin-bottom:6px; }
+  .blad { color:var(--zle); min-height:22px; text-align:center; }
+  #podglad canvas { width:100%; display:block; margin-bottom:8px; border:1px solid var(--linia); border-radius:6px; }
+  .pasek { display:flex; gap:8px; margin-bottom:10px; } .pasek button { padding:10px; }
+  .ukryj { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <div class="firma">Corevia Rail sp. z o.o.</div>
+  <div id="widok"><div class="karta komunikat">Wczytywanie…</div></div>
+</main>
+
+<script>
+// Ten sam plik działa w dwóch miejscach:
+//  - GitHub Pages (jako index.html; nowe naklejki): klucz jest w adresie (?k=…), dane idą przez doPost pod adresem API;
+//  - Apps Script (Strona.html; stare naklejki): klucz wstawia szablon, dane idą przez google.script.run.
+// Na Pages szablon się nie wykonuje, więc zostaje w nim znak „<”.
+var API = 'https://script.google.com/macros/s/AKfycbxSXjUFZImeTiUiEfBUokln75879bs10n7n7hzUs4xUWUKwdlfhZEWuwpRrn6n7RZYy6g/exec';
+var KLUCZ = '<?= k ?>';
+var NA_PAGES = KLUCZ.charAt(0) === '<';
+if (NA_PAGES) KLUCZ = (new URLSearchParams(location.search).get('k') || '').trim();
+var PIN = '';
+var widok = document.getElementById('widok');
+
+var TEKSTY = {
+  'NIEWAŻNY': ['Kod nieważny', 'Ten kod nie jest już aktywny.'],
+  'BRAK PIN': ['Brak PIN-u', 'Do tego kodu nie nadano jeszcze PIN-u. Skontaktuj się z biurem.'],
+  'BŁĄD': ['Coś poszło nie tak', 'Sprawdź połączenie z internetem i zeskanuj kod ponownie.']
+};
+
+function el(tag, cls, tekst) { var e = document.createElement(tag); if (cls) e.className = cls; if (tekst !== undefined) e.textContent = tekst; return e; }
+function pokaz(wezel) { widok.innerHTML = ''; widok.appendChild(wezel); window.scrollTo(0, 0); }
+function komunikat(kod) {
+  var t = TEKSTY[kod] || TEKSTY['BŁĄD'];
+  var k = el('div', 'karta komunikat'); var b = el('b', '', t[0]); k.appendChild(b); k.appendChild(el('div', '', t[1])); pokaz(k);
+}
+function serwer(fn, args, ok) {
+  var blad = function () { komunikat('BŁĄD'); };
+  if (NA_PAGES) {
+    // credentials: 'omit' – bez ciasteczek Google, więc kilka kont zalogowanych w telefonie nie przeszkadza
+    fetch(API, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
+      .then(function (o) { return o.json(); })
+      .then(function (r) { if (r.wynik === 'BŁĄD') blad(); else ok(r); })
+      .catch(blad);
+    return;
+  }
+  var r = google.script.run.withSuccessHandler(ok).withFailureHandler(blad);
+  r[fn].apply(r, args);
+}
+
+function ekranPin(blad) {
+  var k = el('div', 'karta');
+  k.appendChild(el('h2', '', 'Dokumenty pracownika'));
+  k.appendChild(el('div', '', 'Wpisz 4-cyfrowy PIN pracownika.'));
+  var f = el('form');
+  var i = el('input', 'pin'); i.type = 'password'; i.inputMode = 'numeric'; i.maxLength = 4; i.autocomplete = 'off'; i.pattern = '[0-9]*';
+  var b = el('div', 'blad', blad || '');
+  var przycisk = el('button', 'glowny', 'Pokaż dokumenty'); przycisk.type = 'submit';
+  f.appendChild(i); f.appendChild(b); f.appendChild(przycisk); k.appendChild(f);
+  f.onsubmit = function (ev) {
+    ev.preventDefault();
+    if (!/^\d{4}$/.test(i.value)) { b.textContent = 'PIN ma 4 cyfry.'; return; }
+    przycisk.disabled = true; przycisk.textContent = 'Sprawdzam…';
+    PIN = i.value;
+    serwer('pobierzDaneQR', [KLUCZ, PIN], function (r) {
+      if (r.wynik === 'OK') return ekranDane(r.dane);
+      if (r.wynik === 'ZŁY PIN') return ekranPin('Błędny PIN.');
+      if (r.wynik === 'ZABLOKOWANY') return ekranPin(tekstBlokady(r.minut));
+      komunikat(r.wynik);
+    });
+  };
+  pokaz(k); i.focus();
+}
+
+function tekstBlokady(minut) {
+  var m = Number(minut) || 15;
+  return 'Za dużo prób. Spróbuj ponownie za ' + (m > 90 ? 'ok. ' + Math.ceil(m / 60) + ' godz.' : m + ' min.');
+}
+
+function znak(t, etykietaOk) {
+  if (t.status === 'brak') return el('span', 'znak brak', 'brak terminu');
+  return el('span', 'znak ' + t.status, (t.status === 'ok' ? 'ważne do ' : 'po terminie ') + t.data);
+}
+function wiersz(nazwa, t) { var w = el('div', 'wiersz'); w.appendChild(el('span', '', nazwa)); w.appendChild(znak(t)); return w; }
+
+function ekranDane(d) {
+  var c = el('div');
+  var g = el('div', 'karta'); g.appendChild(el('h1', '', d.imie + ' ' + d.nazwisko)); g.appendChild(el('div', 'nr', 'Nr ewidencyjny: ' + d.nrEw)); c.appendChild(g);
+
+  var t = el('div', 'karta'); t.appendChild(el('h2', '', 'Terminy'));
+  d.stanowiska.forEach(function (s) {
+    t.appendChild(el('div', 'stan-nazwa', s.nazwa));
+    t.appendChild(wiersz('Badania lekarskie', s.badania));
+    t.appendChild(wiersz('Egzamin okresowy', s.egzamin));
+  });
+  t.appendChild(el('div', 'stan-nazwa', 'Szkolenie BHP')); t.appendChild(wiersz('Następne do', d.bhp));
+  c.appendChild(t);
+
+  var dk = el('div', 'karta'); dk.appendChild(el('h2', '', 'Dokumenty'));
+  if (!d.dokumenty.length) dk.appendChild(el('div', 'nr', 'Brak dokumentów w systemie.'));
+  d.dokumenty.forEach(function (x) {
+    var b = el('button', 'dok'); b.appendChild(el('span', '', x.rodzaj)); b.appendChild(el('span', 'nr', 'Otwórz ›'));
+    b.onclick = function () { otworzPdf(x, d); };
+    dk.appendChild(b);
+  });
+  c.appendChild(dk);
+  pokaz(c);
+}
+
+function otworzPdf(x, d) {
+  var c = el('div', 'karta');
+  var pasek = el('div', 'pasek'); var wstecz = el('button', 'dok', '‹ Wróć'); wstecz.onclick = function () { ekranDane(d); };
+  pasek.appendChild(wstecz); c.appendChild(pasek);
+  c.appendChild(el('h2', '', x.rodzaj));
+  var podglad = el('div', '', 'Wczytywanie dokumentu…'); podglad.id = 'podglad'; c.appendChild(podglad);
+  pokaz(c);
+  serwer('pobierzPdfQR', [KLUCZ, PIN, x.nr], function (r) {
+    if (r.wynik === 'BRAK DOKUMENTU') { podglad.textContent = 'Nie udało się otworzyć dokumentu.'; return; }
+    if (r.wynik === 'ZŁY PIN') return ekranPin('Wpisz PIN ponownie.');
+    if (r.wynik === 'ZABLOKOWANY') return ekranPin('Za dużo prób. Spróbuj ponownie później.');
+    if (r.wynik !== 'OK') return komunikat(r.wynik);
+    rysujPdf(r.base64, podglad);
+  });
+}
+
+// pdf.js 3.11.174 ma lukę CVE-2024-4367 – wyłączamy ją opcją isEvalSupported:false (poprawka zalecana przez Mozillę).
+// integrity: przeglądarka odrzuci plik, jeśli ktoś podmieni go na serwerze CDN.
+var PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/';
+var PDFJS_SRI = 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e';
+function zaladujPdfJs(gotowe, blad) {
+  if (window.pdfjsLib) return gotowe();
+  var s = document.createElement('script'); s.src = PDFJS + 'pdf.min.js'; s.integrity = PDFJS_SRI; s.crossOrigin = 'anonymous'; s.onload = gotowe; s.onerror = blad; document.head.appendChild(s);
+}
+function rysujPdf(b64, cel) {
+  zaladujPdfJs(function () { rysujPdfTeraz(b64, cel); }, function () { cel.textContent = 'Nie udało się wyświetlić dokumentu. Sprawdź internet.'; });
+}
+function rysujPdfTeraz(b64, cel) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.js';
+  var bin = atob(b64), bajty = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) bajty[i] = bin.charCodeAt(i);
+  pdfjsLib.getDocument({ data: bajty, isEvalSupported: false }).promise.then(function (pdf) {
+    cel.textContent = '';
+    var skala = Math.min(2, window.devicePixelRatio || 1) * 1.6;
+    var kolejna = function (n) {
+      if (n > pdf.numPages) return;
+      pdf.getPage(n).then(function (str) {
+        var vp = str.getViewport({ scale: skala }), cv = document.createElement('canvas');
+        cv.width = vp.width; cv.height = vp.height; cel.appendChild(cv);
+        str.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise.then(function () { kolejna(n + 1); });
+      });
+    };
+    kolejna(1);
+  }).catch(function () { cel.textContent = 'Nie udało się wyświetlić dokumentu.'; });
+}
+
+if (!KLUCZ) komunikat('NIEWAŻNY');
+else serwer('sprawdzKodQR', [KLUCZ], function (r) { r.wazny ? ekranPin() : komunikat('NIEWAŻNY'); });
+</script>
+</body>
+</html>
